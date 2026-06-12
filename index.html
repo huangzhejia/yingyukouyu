@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>英语语音评测助手</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f5f7fa;
+            margin: 0;
+            padding: 0;
+            color: #333;
+        }
+
+        .main-container {
+            padding: 50px;
+            max-width: 800px;
+        }
+
+        h1 {
+            color: #2c3e50;
+        }
+
+        p {
+            font-size: 1.1em;
+            line-height: 1.6;
+            color: #555;
+        }
+
+        /* 录音角落模块 */
+        .record-corner {
+            position: fixed;
+            bottom: 30px;
+            left: 30px;
+            background: white;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            width: 280px;
+            border-top: 4px solid #3498db;
+        }
+
+        .btn {
+            padding: 10px 15px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: bold;
+            color: white;
+            transition: all 0.3s;
+            margin-right: 5px;
+        }
+
+        .btn-record { background-color: #e74c3c; }
+        .btn-record:hover { background-color: #c0392b; }
+        .btn-stop { background-color: #95a5a6; }
+        .btn-stop:hover { background-color: #7f8c8d; }
+
+        .recording-status {
+            font-size: 12px;
+            color: #e74c3c;
+            margin-top: 10px;
+            display: none;
+            animation: blink 1s infinite;
+        }
+
+        @keyframes blink {
+            50% { opacity: 0; }
+        }
+
+        #studentAudio {
+            margin-top: 15px;
+            width: 100%;
+            display: none;
+        }
+
+        /* 侧边小框评分模块 */
+        .score-panel {
+            position: fixed;
+            top: 50px;
+            right: 30px;
+            background: white;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+            width: 320px;
+            display: none; /* 初始隐藏，录音结束后显示 */
+            border-top: 4px solid #2ecc71;
+            z-index: 1000;
+        }
+
+        .score-panel h3 {
+            margin-top: 0;
+            color: #2ecc71;
+            border-bottom: 1px solid #eee;
+            padding-bottom: 10px;
+        }
+
+        .score-item {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            font-weight: bold;
+        }
+
+        .score-value { color: #f39c12; }
+
+        .feedback {
+            background: #fdfae3;
+            padding: 10px;
+            border-radius: 6px;
+            font-size: 0.9em;
+            margin-top: 15px;
+            border-left: 3px solid #f1c40f;
+        }
+
+        .recognized-text {
+            font-size: 0.9em;
+            color: #666;
+            margin-top: 15px;
+            padding: 10px;
+            background: #f8f9fa;
+            border-radius: 6px;
+            font-style: italic;
+        }
+
+        .btn-reference {
+            background-color: #2ecc71;
+            width: 100%;
+            margin-top: 15px;
+        }
+        .btn-reference:hover { background-color: #27ae60; }
+
+    </style>
+</head>
+<body>
+
+    <div class="main-container">
+        <h1>英语口语自由练习区</h1>
+        <p>请准备好您的麦克风。您可以阅读任何您想练习的英文材料，或者自由发挥。</p>
+        <p>点击左下角的“开始录音”按钮开始说话。录音结束后，系统将在右侧为您打分，并生成标准读音供您参考。</p>
+    </div>
+
+    <div class="record-corner">
+        <h4 style="margin-top: 0; color: #3498db;">学生录音采集</h4>
+        <div>
+            <button id="startBtn" class="btn btn-record">🔴 开始录音</button>
+            <button id="stopBtn" class="btn btn-stop" disabled>⏹ 停止录音</button>
+        </div>
+        <div id="status" class="recording-status">正在录音中... 请说话</div>
+        <audio id="studentAudio" controls></audio>
+    </div>
+
+    <div class="score-panel" id="scorePanel">
+        <h3>📊 评测结果</h3>
+        
+        <div class="score-item">
+            <span>读音准确性 (Accuracy):</span>
+            <span class="score-value" id="scoreAcc">-- / 100</span>
+        </div>
+        <div class="score-item">
+            <span>韵律语调 (Prosody):</span>
+            <span class="score-value" id="scorePro">-- / 100</span>
+        </div>
+        <div class="score-item">
+            <span>流利性 (Fluency):</span>
+            <span class="score-value" id="scoreFlu">-- / 100</span>
+        </div>
+
+        <div class="recognized-text">
+            <strong>系统识别的内容:</strong><br>
+            <span id="recognizedText">等待识别...</span>
+        </div>
+
+        <div class="feedback">
+            <strong>💡 修改意见:</strong><br>
+            <span id="feedbackText">等待生成反馈...</span>
+        </div>
+
+        <button id="playRefBtn" class="btn btn-reference">▶️ 播放标准参考语音</button>
+    </div>
+
+    <script>
+        let mediaRecorder;
+        let audioChunks = [];
+        let finalTranscript = '';
+        let mediaStream = null; // 新增：保存麦克风流状态
+        
+        // Web Speech API: 语音识别
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        let recognition;
+        
+        if (SpeechRecognition) {
+            recognition = new SpeechRecognition();
+            recognition.continuous = true; // 持续识别
+            recognition.interimResults = true;
+            recognition.lang = 'en-US'; // 设定为美式英语
+        }
+
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const statusDisplay = document.getElementById('status');
+        const studentAudio = document.getElementById('studentAudio');
+        const scorePanel = document.getElementById('scorePanel');
+        const playRefBtn = document.getElementById('playRefBtn');
+
+        // 将请求权限的动作移入点击事件中，并增加安全检查
+        startBtn.onclick = async () => {
+            // 1. 安全检查：拦截 HTTP 等不安全环境引发的崩溃
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                alert("严重提示：当前环境不支持录音 API。\n\n原因可能是：\n1. 您的网站不是安全的 HTTPS 协议（最常见）。\n2. 您使用的是微信内置浏览器或过时的浏览器。\n\n请使用 HTTPS 地址，并在 Chrome/Edge/Safari 中打开测试。");
+                return;
+            }
+
+            try {
+                // 2. 如果是第一次点击，先请求麦克风权限
+                if (!mediaStream) {
+                    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    mediaRecorder = new MediaRecorder(mediaStream);
+
+                    mediaRecorder.ondataavailable = e => {
+                        audioChunks.push(e.data);
+                    };
+
+                    mediaRecorder.onstop = () => {
+                        const audioBlob = new Blob(audioChunks, { type: 'audio/wav' });
+                        const audioUrl = URL.createObjectURL(audioBlob);
+                        studentAudio.src = audioUrl;
+                        studentAudio.style.display = 'block';
+                        audioChunks = [];
+                        
+                        // 录音结束后，生成打分并显示面板
+                        generateMockScore();
+                    };
+                }
+
+                // 3. 开始录音
+                if (mediaRecorder.state === 'inactive') {
+                    mediaRecorder.start();
+                    startBtn.disabled = true;
+                    stopBtn.disabled = false;
+                    statusDisplay.style.display = 'block';
+                    scorePanel.style.display = 'none';
+                    finalTranscript = '';
+                    
+                    if(recognition) {
+                        recognition.start();
+                        
+                        recognition.onresult = (event) => {
+                            let interimTranscript = '';
+                            for (let i = event.resultIndex; i < event.results.length; ++i) {
+                                if (event.results[i].isFinal) {
+                                    finalTranscript += event.results[i][0].transcript + ' ';
+                                } else {
+                                    interimTranscript += event.results[i][0].transcript;
+                                }
+                            }
+                        };
+                    }
+                }
+            } catch (err) {
+                // 4. 捕获用户拒绝授权等异常
+                alert("无法访问麦克风！请检查您是否拒绝了授权，或者设备没有麦克风。");
+                console.error("麦克风调用失败:", err);
+            }
+        };
+
+        // 停止录音事件
+        stopBtn.onclick = () => {
+            if (mediaRecorder && mediaRecorder.state === 'recording') {
+                mediaRecorder.startBtn = false;
+                mediaRecorder.stop();
+                startBtn.disabled = false;
+                stopBtn.disabled = true;
+                statusDisplay.style.display = 'none';
+                
+                if(recognition) recognition.stop();
+            }
+        };
+
+        // 模拟打分逻辑 (真实场景需要将音频传给AI后端)
+        function generateMockScore() {
+            setTimeout(() => {
+                // 显示小框
+                scorePanel.style.display = 'block';
+
+                // 生成随机分数 (80-95之间)
+                const acc = Math.floor(Math.random() * 16) + 80;
+                const pro = Math.floor(Math.random() * 16) + 80;
+                const flu = Math.floor(Math.random() * 16) + 80;
+
+                document.getElementById('scoreAcc').innerText = acc + ' / 100';
+                document.getElementById('scorePro').innerText = pro + ' / 100';
+                document.getElementById('scoreFlu').innerText = flu + ' / 100';
+
+                // 处理识别文本
+                const displayTranscript = finalTranscript.trim() || "未能清晰识别，请尝试靠近麦克风重新朗读。";
+                document.getElementById('recognizedText').innerText = displayTranscript;
+
+                // 简单的反馈逻辑
+                let feedback = "";
+                if (acc < 85) feedback += "部分元音发音不够饱满，注意嘴型张开。";
+                else feedback += "发音很准确！";
+                
+                if (pro < 85) feedback += " 句子重音稍显平淡，注意英语的升降调。";
+                else feedback += " 语调起伏很自然。";
+
+                if (flu < 85) feedback += " 词汇间偶尔有停顿，建议通过多读练习肌肉记忆。";
+                else feedback += " 语速非常流畅！";
+
+                if(!finalTranscript.trim()) feedback = "未检测到有效语音，请检查麦克风或大声朗读。";
+
+                document.getElementById('feedbackText').innerText = feedback;
+            }, 500); // 模拟网络延迟
+        }
+
+        // Web Speech API: 文本转语音 (标准参考发音)
+        playRefBtn.onclick = () => {
+            if (!finalTranscript.trim()) {
+                alert("没有识别到文本，无法生成参考语音。");
+                return;
+            }
+            const utterance = new SpeechSynthesisUtterance(finalTranscript);
+            utterance.lang = 'en-US';
+            utterance.rate = 0.9; // 稍微放慢语速以供参考
+            
+            // 尝试寻找高质量的美音女声或男声
+            const voices = window.speechSynthesis.getVoices();
+            const usVoice = voices.find(voice => voice.lang === 'en-US' && voice.name.includes('Google'));
+            if(usVoice) utterance.voice = usVoice;
+
+            window.speechSynthesis.speak(utterance);
+        };
+    </script>
+</body>
+</html>
